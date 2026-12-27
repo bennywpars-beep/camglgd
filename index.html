@@ -15,7 +15,7 @@
   input[type=range] { padding:0; }
   button { cursor:pointer; white-space:nowrap; }
   button:disabled { opacity:.5; }
-  #create, #switchCam, #saveLast { flex:none; }
+  #switchCam, #saveLast { flex:none; }
   #shot { flex:1; background:#e53935; border-color:#e53935; font-weight:700; font-size:1.15rem; }
   details { margin-top:14px; border:1px solid #333; border-radius:12px; padding:10px 12px; }
   summary { cursor:pointer; font-weight:600; }
@@ -83,14 +83,6 @@
   </div>
   <div id="status">Memulai kamera…</div>
 
-  <label>Simpan ke folder
-    <select id="folder"><option value="">(folder utama)</option></select>
-  </label>
-  <div class="row">
-    <input id="newName" placeholder="Nama folder baru">
-    <button id="create" type="button">+ Buat</button>
-  </div>
-
   <details id="settings">
     <summary>⚙️ Pengaturan</summary>
     <label class="check">
@@ -113,7 +105,7 @@
     </label>
     <label>PIN (sama dengan di Code.gs)<input id="pin" type="password"></label>
     <div class="row">
-      <button id="connect" type="button">Hubungkan / muat folder</button>
+      <button id="connect" type="button">Hubungkan / tes PIN</button>
       <button id="lockPin" type="button">Kunci PIN</button>
     </div>
     <label>Logo (PNG transparan paling bagus)<input id="logoFile" type="file" accept="image/*"></label>
@@ -529,13 +521,8 @@ async function api(body) {
   if (!j.ok) throw new Error(j.error);
   return j;
 }
-async function loadFolders(selected = store.get('folder')) {
-  const j = await api({ action:'list' });
-  const sel = $('folder');
-  sel.replaceChildren(new Option(`(${j.root})`, ''), ...j.folders.map(f => new Option(f.name, f.id)));
-  sel.value = j.folders.some(f => f.id === selected) ? selected : '';
-  store.set('folder', sel.value);
-  store.set('folderName', sel.selectedOptions[0].text);
+async function checkConnection() {
+  await api({ action:'check' });
 }
 async function flush() {
   if (busy) return;
@@ -545,7 +532,7 @@ async function flush() {
     while ((list = await pending()).length) {
       const p = list[0];
       say(`Mengunggah ${p.name}… (${list.length} antre)`);
-      const j = await api({ action:'upload', name:p.name, folderId:p.folderId, data:p.data });
+      const j = await api({ action:'upload', name:p.name, data:p.data });
       memory.delete(p.name);
       await db('readwrite', s => s.delete(p.name));
       say(`✅ Tersimpan di Drive: ${j.folder}/${p.name}`);
@@ -587,7 +574,7 @@ async function queueCanvasCapture(sourceCanvas, stampDate) {
   const d = stampDate, p = (n, l=2) => String(n).padStart(l, '0');
   const name = `foto_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_${p(Date.now()%1000,3)}.jpg`;
   const data = sourceCanvas.toDataURL('image/jpeg', .9).split(',')[1];
-  const photo = { name, folderId: $('folder').value, data };
+  const photo = { name, data };
   lastPhoto = photo;
   $('saveLast').hidden = false;
   memory.set(name, photo);
@@ -643,22 +630,10 @@ $('cam').onchange = async () => {
 };
 
 $('retry').onclick = flush;
-$('folder').onchange = () => { store.set('folder', $('folder').value); store.set('folderName', $('folder').selectedOptions[0].text); };
 $('connect').onclick = async () => {
   say('Menghubungkan…');
-  try { await loadFolders(); say('✅ Terhubung ke Google Drive.'); flush(); }
+  try { await checkConnection(); say('✅ Terhubung ke Google Drive.'); flush(); }
   catch (e) { say('⚠️ ' + e.message); }
-};
-$('create').onclick = async () => {
-  const name = $('newName').value.trim();
-  if (!name) return say('Isi nama folder dulu.');
-  $('create').disabled = true;
-  try {
-    const j = await api({ action:'create', name });
-    await loadFolders(j.id); $('newName').value = '';
-    say(`✅ Folder "${j.name}" dipilih.`);
-  } catch (e) { say('⚠️ ' + e.message); }
-  $('create').disabled = false;
 };
 ['url','pin','caption','logoSize','logoPos','orient','fontSize'].forEach(k => {
   $(k).value = store.get(k, k === 'url' ? URL_BAWAAN : $(k).value);
@@ -691,9 +666,8 @@ async function bootMainApp() {
   startGps();
   await loadCustomLogo(store.get('logo'));
   await startCamera();
-  if (store.get('folder')) $('folder').add(new Option(store.get('folderName', 'Folder terakhir'), store.get('folder'), true, true));
   if ($('url').value) {
-    try { await loadFolders(); } catch (e) { say('⚠️ ' + e.message); }
+    try { await checkConnection(); } catch (e) { say('⚠️ ' + e.message); }
     flush();
   } else $('settings').open = true;
   if ((await pending()).length) $('retry').hidden = false;
@@ -706,7 +680,7 @@ $('pinForm').onsubmit = async e => {
   $('pin').value = entered; store.set('pin', entered);
   $('pinSubmit').disabled = true; $('pinErr').textContent = 'Memeriksa PIN…';
   try {
-    if ($('url').value.trim()) await loadFolders();
+    if ($('url').value.trim()) await checkConnection();
     $('pinGate').hidden = true;
     await bootMainApp();
     say('✅ PIN valid, terhubung ke Google Drive.'); flush();
