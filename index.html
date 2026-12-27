@@ -120,77 +120,150 @@ const store = {
   get(k, d='') { try { return localStorage.getItem('kam_'+k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('kam_'+k, v); return true; } catch { return false; } }
 };
-let logo = null, logoPromise = Promise.resolve(null), busy = false, shotTime = new Date(), stream = null, facingMode = 'environment', rafId = null, liveReady = false, appStarted = false, lastPhoto = null;
+let customLogo = null, busy = false, shotTime = new Date(), stream = null, facingMode = 'environment', rafId = null, liveReady = false, appStarted = false, lastPhoto = null;
 const URL_BAWAAN = 'https://script.google.com/macros/s/AKfycbxVpEFYRo4IlwCZZvD0ewg0IhM5DEzq_5NHdx8N1NqrQf5hQGOKUTp7j4gi0PB8wNa0/exec';
-const DEFAULT_LOGO_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380">
-  <rect x="0" y="0" width="920" height="380" rx="22" fill="#ffffff" fill-opacity="0.92"/>
-  <path d="M56 266 C76 142, 142 66, 268 58 L784 58 L774 96 L652 96 L645 125 L612 125 L622 76 L278 76 C168 84, 114 152, 96 254 L678 254 L670 288 L52 288 Z" fill="#58d600"/>
-  <rect x="816" y="34" width="76" height="58" rx="6" transform="skewX(-18)" fill="#ef1000"/>
-  <path d="M238 140 C282 110, 344 102, 412 104 C402 126, 376 138, 336 140 L238 140 Z" fill="#ef1000"/>
-  <path d="M138 242 C164 176, 224 148, 326 148 L474 148 L462 184 L318 184 C272 184, 248 196, 244 212 L428 212 L416 242 Z" fill="#0d0d0d"/>
-  <path d="M462 242 C486 162, 558 112, 666 112 C718 112, 756 128, 774 154 L728 176 C714 158, 690 150, 658 150 C594 150, 550 186, 534 242 Z" fill="#0d0d0d"/>
-  <path d="M778 122 L856 122 L810 242 L732 242 Z" fill="#0d0d0d"/>
-  <text x="460" y="348" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-style="italic" font-weight="800" font-size="48" letter-spacing="4" fill="#0d0d0d">ERA CAKRAWALA INDONESIA</text>
-</svg>`)}`;
 const say = t => $('status').textContent = t;
 
-// ---------- Delegasi Izin Iframe (Permissions Policy) ----------
+// ---------- Delegasi Izin Iframe ----------
 function applyIframePermissionsPolicy() {
   if (window.parent === window) return;
   try {
     const frameEl = window.frameElement;
     if (!frameEl) return;
-    const current = (frameEl.getAttribute('allow') || '')
-      .split(';')
-      .map(s => s.trim())
-      .filter(Boolean);
-    const ensurePolicy = (feat, originSpec) => {
-      const idx = current.findIndex(item => item.toLowerCase().startsWith(feat + ' '));
-      if (idx === -1) {
-        current.push(`${feat} ${originSpec}`);
-      } else if (!current[idx].includes('*') && !current[idx].includes('self')) {
-        current[idx] = `${current[idx]} ${originSpec}`;
-      }
-    };
-    ensurePolicy('camera', '*');
-    ensurePolicy('microphone', '*');
+    const current = (frameEl.getAttribute('allow') || '').split(';').map(s => s.trim()).filter(Boolean);
+    ['camera', 'microphone'].forEach(feat => {
+      if (!current.some(item => item.toLowerCase().startsWith(feat + ' '))) current.push(`${feat} *`);
+    });
     frameEl.setAttribute('allow', current.join('; '));
     frameEl.removeAttribute('sandbox');
   } catch {}
 }
 
-// ---------- Logo ----------
-function loadLogo(src) {
-  if (src === 'NONE') {
-    logo = null;
-    logoPromise = Promise.resolve(null);
-    return logoPromise;
-  }
-  const targetSrc = src || DEFAULT_LOGO_SVG;
-  logoPromise = new Promise(resolve => {
+// ---------- Logo Default ECI (Canvas Vector, bebas taint) ----------
+function drawDefaultEciLogo(tctx, x, y, lw, lh) {
+  tctx.save();
+  tctx.translate(x, y);
+  const sx = lw / 920, sy = lh / 380;
+  tctx.scale(sx, sy);
+
+  // Latar putih membulat agar kontras di atas foto
+  tctx.fillStyle = 'rgba(255,255,255,0.92)';
+  tctx.beginPath();
+  tctx.roundRect(0, 0, 920, 380, 24);
+  tctx.fill();
+
+  // Bingkai hijau ECI
+  tctx.fillStyle = '#58d600';
+  tctx.beginPath();
+  tctx.moveTo(56, 266);
+  tctx.bezierCurveTo(76, 142, 142, 66, 268, 58);
+  tctx.lineTo(784, 58);
+  tctx.lineTo(774, 96);
+  tctx.lineTo(652, 96);
+  tctx.lineTo(645, 125);
+  tctx.lineTo(612, 125);
+  tctx.lineTo(622, 76);
+  tctx.lineTo(278, 76);
+  tctx.bezierCurveTo(168, 84, 114, 152, 96, 254);
+  tctx.lineTo(678, 254);
+  tctx.lineTo(670, 288);
+  tctx.lineTo(52, 288);
+  tctx.closePath();
+  tctx.fill();
+
+  // Aksen merah
+  tctx.fillStyle = '#ef1000';
+  tctx.save();
+  tctx.transform(1, 0, -0.32, 1, 0, 0);
+  tctx.beginPath();
+  tctx.roundRect(834, 34, 74, 58, 6);
+  tctx.fill();
+  tctx.restore();
+
+  tctx.beginPath();
+  tctx.moveTo(238, 140);
+  tctx.bezierCurveTo(282, 110, 344, 102, 412, 104);
+  tctx.bezierCurveTo(402, 126, 376, 138, 336, 140);
+  tctx.closePath();
+  tctx.fill();
+
+  // Huruf E C I
+  tctx.fillStyle = '#0d0d0d';
+  tctx.beginPath();
+  tctx.moveTo(138, 242);
+  tctx.bezierCurveTo(164, 176, 224, 148, 326, 148);
+  tctx.lineTo(474, 148);
+  tctx.lineTo(462, 184);
+  tctx.lineTo(318, 184);
+  tctx.bezierCurveTo(272, 184, 248, 196, 244, 212);
+  tctx.lineTo(428, 212);
+  tctx.lineTo(416, 242);
+  tctx.closePath();
+  tctx.fill();
+
+  tctx.beginPath();
+  tctx.moveTo(462, 242);
+  tctx.bezierCurveTo(486, 162, 558, 112, 666, 112);
+  tctx.bezierCurveTo(718, 112, 756, 128, 774, 154);
+  tctx.lineTo(728, 176);
+  tctx.bezierCurveTo(714, 158, 690, 150, 658, 150);
+  tctx.bezierCurveTo(594, 150, 550, 186, 534, 242);
+  tctx.closePath();
+  tctx.fill();
+
+  tctx.beginPath();
+  tctx.moveTo(778, 122);
+  tctx.lineTo(856, 122);
+  tctx.lineTo(810, 242);
+  tctx.lineTo(732, 242);
+  tctx.closePath();
+  tctx.fill();
+
+  // Teks perusahaan
+  tctx.font = 'italic 800 46px system-ui, Arial, sans-serif';
+  tctx.textAlign = 'center';
+  tctx.textBaseline = 'alphabetic';
+  tctx.fillText('ERA CAKRAWALA INDONESIA', 460, 348);
+  tctx.restore();
+}
+
+function loadCustomLogo(src) {
+  if (!src || src === 'NONE') { customLogo = null; return Promise.resolve(null); }
+  return new Promise(resolve => {
     const img = new Image();
-    img.onload = () => {
-      logo = img;
-      resolve(img);
-    };
-    img.onerror = () => {
-      logo = null;
-      resolve(null);
-    };
-    img.src = targetSrc;
+    img.onload = () => { customLogo = img; resolve(img); };
+    img.onerror = () => { customLogo = null; resolve(null); };
+    img.src = src;
   });
-  return logoPromise;
 }
 
-async function ensureLogoLoaded() {
-  if (store.get('logo') === 'NONE') return null;
-  if (logo && logo.complete && logo.naturalWidth > 0) return logo;
-  return logoPromise;
-}
+$('logoFile').onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const s = Math.min(1, 600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/png');
+    if (!store.set('logo', data)) say('Logo terlalu besar untuk diingat, pilih lagi setelah muat ulang.');
+    loadCustomLogo(data);
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => say('File logo tidak bisa dibaca.');
+  img.src = url;
+};
+$('removeLogo').onclick = () => { customLogo = null; store.set('logo', 'NONE'); $('logoFile').value = ''; };
+$('resetLogo').onclick = () => { customLogo = null; store.set('logo', ''); $('logoFile').value = ''; say('Logo ECI aktif.'); };
 
-// ---------- Cap foto ----------
-function overlay(targetCtx, w, h, stampDate, activeLogo = logo) {
-  const unit = Math.min(w, h), pad = unit * .03, size = unit * .042;
+// ---------- Cap foto (otomatis landscape / portrait) ----------
+function overlay(targetCtx, w, h, stampDate) {
+  const isLandscape = w > h;
+  const shortSide = Math.min(w, h);
+  const pad = Math.max(12, shortSide * (isLandscape ? 0.028 : 0.032));
+  const size = Math.max(16, shortSide * (isLandscape ? 0.044 : 0.038));
+
   const now = stampDate;
   const lines = [
     now.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
@@ -199,31 +272,56 @@ function overlay(targetCtx, w, h, stampDate, activeLogo = logo) {
   const cap = $('caption').value.trim();
   if (cap) lines.unshift(cap);
 
+  const logoMode = store.get('logo');
+  const hasLogo = logoMode !== 'NONE';
+  const pos = $('logoPos').value;
+  const ratio = (customLogo && customLogo.naturalWidth > 0)
+    ? (customLogo.naturalHeight / customLogo.naturalWidth)
+    : (380 / 920);
+
+  let lw = 0, lh = 0;
+  if (hasLogo) {
+    const pct = Number($('logoSize').value || 20) / 100;
+    lw = (isLandscape ? w * pct * 0.65 : shortSide * pct);
+    lh = lw * ratio;
+    const maxH = h * (isLandscape ? 0.24 : 0.22);
+    if (lh > maxH) { lh = maxH; lw = lh / ratio; }
+  }
+
+  // Posisi teks timestamp menyesuaikan posisi logo agar tidak saling menimpa
+  const textBottom = pos[0] === 'b' && hasLogo;
+  const textRight = pos === 'bl' && hasLogo;
+  const lineGap = size * 1.32;
+  const textBlockH = lines.length * lineGap;
+  const baseY = textBottom ? (h - pad - lh - pad * 0.5) : (h - pad);
+  const textX = textRight ? (w - pad) : pad;
+  const maxTextW = (pos[0] === 'b' && hasLogo)
+    ? Math.max(w * 0.45, w - lw - pad * 3)
+    : (w - pad * 2);
+
   targetCtx.save();
-  targetCtx.font = `600 ${size}px system-ui, sans-serif`;
+  targetCtx.font = `700 ${Math.round(size)}px system-ui, -apple-system, sans-serif`;
   targetCtx.textBaseline = 'bottom';
   targetCtx.lineJoin = 'round';
-  targetCtx.lineWidth = size * .18;
-  targetCtx.strokeStyle = 'rgba(0,0,0,.8)';
-  targetCtx.fillStyle = '#fff';
-  const pos = $('logoPos').value;
-  const textRight = pos === 'bl';
+  targetCtx.lineWidth = Math.max(3, size * 0.2);
+  targetCtx.strokeStyle = 'rgba(0,0,0,0.85)';
+  targetCtx.fillStyle = '#ffffff';
   targetCtx.textAlign = textRight ? 'right' : 'left';
-  const x = textRight ? w - pad : pad;
-  const maxW = w * (pos[0] === 'b' && activeLogo ? .5 : .94);
+
   lines.slice().reverse().forEach((t, i) => {
-    const y = h - pad - i * size * 1.35;
-    targetCtx.strokeText(t, x, y, maxW);
-    targetCtx.fillText(t, x, y, maxW);
+    const y = baseY - i * lineGap;
+    targetCtx.strokeText(t, textX, y, maxTextW);
+    targetCtx.fillText(t, textX, y, maxTextW);
   });
 
-  if (activeLogo && activeLogo.naturalWidth > 0) {
-    const ratio = activeLogo.naturalHeight / activeLogo.naturalWidth;
-    let lw = unit * $('logoSize').value / 100, lh = lw * ratio;
-    if (lh > unit * .3) { lh = unit * .3; lw = lh / ratio; }
-    const lx = pos[1] === 'l' ? pad : w - pad - lw;
-    const ly = pos[0] === 't' ? pad : h - pad - lh;
-    targetCtx.drawImage(activeLogo, lx, ly, lw, lh);
+  if (hasLogo) {
+    const lx = pos[1] === 'l' ? pad : (w - pad - lw);
+    const ly = pos[0] === 't' ? pad : (h - pad - lh);
+    if (customLogo && customLogo.naturalWidth > 0) {
+      targetCtx.drawImage(customLogo, lx, ly, lw, lh);
+    } else {
+      drawDefaultEciLogo(targetCtx, lx, ly, lw, lh);
+    }
   }
   targetCtx.restore();
 }
@@ -231,14 +329,11 @@ function overlay(targetCtx, w, h, stampDate, activeLogo = logo) {
 // ---------- Kamera Real-Time ----------
 function stopCamera() {
   if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-  if (stream) {
-    stream.getTracks().forEach(t => t.stop());
-    stream = null;
-  }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
   liveReady = false;
 }
 
-function drawVideoFrame(targetCanvas, targetCtx, stampDate, activeLogo = logo) {
+function drawVideoFrame(targetCanvas, targetCtx, stampDate) {
   if (!video.videoWidth || !video.videoHeight) return false;
   const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
   const w = Math.round(video.videoWidth * scale);
@@ -254,13 +349,13 @@ function drawVideoFrame(targetCanvas, targetCtx, stampDate, activeLogo = logo) {
   targetCtx.drawImage(video, 0, 0, w, h);
   targetCtx.restore();
 
-  overlay(targetCtx, w, h, stampDate, activeLogo);
+  overlay(targetCtx, w, h, stampDate);
   return true;
 }
 
 function renderLoop() {
   if (liveReady && document.visibilityState === 'visible') {
-    drawVideoFrame(canvas, ctx, new Date(), logo);
+    drawVideoFrame(canvas, ctx, new Date());
   }
   rafId = requestAnimationFrame(renderLoop);
 }
@@ -277,9 +372,7 @@ async function pickDeviceIdByFacing(mode) {
       return wantBack ? /back|rear|environment|belakang|0/i.test(lbl) : /front|user|depan|1/i.test(lbl);
     });
     return (match || cams[0]).deviceId || '';
-  } catch {
-    return '';
-  }
+  } catch { return ''; }
 }
 
 async function startCamera() {
@@ -315,44 +408,16 @@ async function startCamera() {
       say('Kamera real-time aktif. Tekan Ambil Foto.');
       renderLoop();
       return true;
-    } catch (e) {
-      lastErr = e;
-    }
+    } catch (e) { lastErr = e; }
   }
 
   $('switchCam').disabled = true;
   const errName = lastErr?.name || 'Error';
-  const inIframe = window.parent !== window;
-  const hint = errName === 'NotReadableError'
-    ? ' (kamera mungkin dipakai/dikunci aplikasi lain)'
-    : errName === 'NotAllowedError'
-      ? (inIframe
-          ? ' (izin kamera diblokir iframe; pastikan tag <iframe allow="camera; microphone">)'
-          : ' (izin kamera ditolak di browser/WebView)')
-      : '';
+  const hint = errName === 'NotReadableError' ? ' (kamera dipakai aplikasi lain)'
+    : errName === 'NotAllowedError' ? (window.parent !== window ? ' (diblokir iframe)' : ' (izin ditolak)') : '';
   say(`Kamera live belum tersedia: ${errName}${hint}. Tekan Ambil Foto untuk kamera bawaan HP.`);
   return false;
 }
-
-$('logoFile').onchange = e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const img = new Image(), url = URL.createObjectURL(file);
-  img.onload = () => {
-    const s = Math.min(1, 600 / Math.max(img.width, img.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const data = c.toDataURL('image/png');
-    if (!store.set('logo', data)) say('Logo terlalu besar untuk diingat, pilih lagi setelah muat ulang.');
-    loadLogo(data);
-    URL.revokeObjectURL(url);
-  };
-  img.onerror = () => say('File logo tidak bisa dibaca.');
-  img.src = url;
-};
-$('removeLogo').onclick = () => { loadLogo('NONE'); store.set('logo', 'NONE'); $('logoFile').value = ''; };
-$('resetLogo').onclick = () => { store.set('logo', ''); $('logoFile').value = ''; loadLogo(''); say('Logo ECI aktif.'); };
 
 // ---------- Antrean foto ----------
 const memory = new Map();
@@ -429,37 +494,18 @@ async function savePhotoToDevice(photo, forceShare = false) {
   if (!photo) return false;
   const blob = base64ToBlob(photo.data, 'image/jpeg');
   const file = new File([blob], photo.name, { type: 'image/jpeg' });
-
   if (forceShare && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: photo.name });
-      say('💾 Foto dibagikan/disimpan ke perangkat: ' + photo.name);
-      return true;
-    } catch (e) {
-      if (e?.name === 'AbortError') return false;
-    }
+    try { await navigator.share({ files: [file], title: photo.name }); return true; }
+    catch (e) { if (e?.name === 'AbortError') return false; }
   }
-
   try {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = photo.name;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    a.href = url; a.download = photo.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2500);
     return true;
-  } catch {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: photo.name });
-        return true;
-      } catch {}
-    }
-    return false;
-  }
+  } catch { return false; }
 }
 
 async function queueCanvasCapture(sourceCanvas, stampDate) {
@@ -472,7 +518,6 @@ async function queueCanvasCapture(sourceCanvas, stampDate) {
   memory.set(name, photo);
   try { await db('readwrite', s => s.put(photo)); }
   catch { say('Jangan tutup halaman sebelum foto terkirim.'); }
-
   if ($('autoSave').checked) {
     const ok = await savePhotoToDevice(photo, false);
     if (!ok) say('⚠️ Unduh otomatis diblokir browser. Tekan tombol 💾 untuk simpan ke HP.');
@@ -481,29 +526,18 @@ async function queueCanvasCapture(sourceCanvas, stampDate) {
 }
 
 // ---------- Tombol ----------
-$('switchCam').onclick = async () => {
-  facingMode = facingMode === 'environment' ? 'user' : 'environment';
-  await startCamera();
-};
+$('switchCam').onclick = async () => { facingMode = facingMode === 'environment' ? 'user' : 'environment'; await startCamera(); };
 $('retryLiveCam').onclick = () => startCamera();
 $('openNativeCam').onclick = () => $('cam').click();
 $('saveLast').onclick = () => savePhotoToDevice(lastPhoto, true);
 
 $('shot').onclick = async () => {
-  if (!liveReady) {
-    $('cam').click();
-    return;
-  }
-  const activeLogo = await ensureLogoLoaded();
+  if (!liveReady) { $('cam').click(); return; }
   shotTime = new Date();
   const snap = document.createElement('canvas');
   const sctx = snap.getContext('2d');
-  if (!drawVideoFrame(snap, sctx, shotTime, activeLogo)) {
-    $('cam').click();
-    return;
-  }
-  canvas.width = snap.width;
-  canvas.height = snap.height;
+  if (!drawVideoFrame(snap, sctx, shotTime)) { $('cam').click(); return; }
+  canvas.width = snap.width; canvas.height = snap.height;
   ctx.drawImage(snap, 0, 0);
   await queueCanvasCapture(snap, shotTime);
 };
@@ -512,32 +546,27 @@ $('cam').onchange = async () => {
   const file = $('cam').files[0];
   if (!file) return;
   say('Memproses foto…');
-  const activeLogo = await ensureLogoLoaded();
   const img = new Image(), url = URL.createObjectURL(file);
-  try {
-    img.src = url;
-    await img.decode();
-  } catch { return say('Foto tidak bisa dibaca, coba lagi.'); }
-  const s = Math.min(1, 1920 / Math.max(img.width, img.height));
-  const snap = document.createElement('canvas');
-  snap.width = Math.round(img.width * s); snap.height = Math.round(img.height * s);
-  shotTime = new Date(file.lastModified || Date.now());
-  const sctx = snap.getContext('2d');
-  sctx.drawImage(img, 0, 0, snap.width, snap.height);
-  URL.revokeObjectURL(url);
-  $('cam').value = '';
-
-  overlay(sctx, snap.width, snap.height, shotTime, activeLogo);
-  canvas.width = snap.width; canvas.height = snap.height;
-  ctx.drawImage(snap, 0, 0);
-  await queueCanvasCapture(snap, shotTime);
+  img.onload = async () => {
+    const s = Math.min(1, 1920 / Math.max(img.width, img.height));
+    const snap = document.createElement('canvas');
+    snap.width = Math.round(img.width * s); snap.height = Math.round(img.height * s);
+    shotTime = new Date(file.lastModified || Date.now());
+    const sctx = snap.getContext('2d');
+    sctx.drawImage(img, 0, 0, snap.width, snap.height);
+    overlay(sctx, snap.width, snap.height, shotTime);
+    URL.revokeObjectURL(url);
+    $('cam').value = '';
+    canvas.width = snap.width; canvas.height = snap.height;
+    ctx.drawImage(snap, 0, 0);
+    await queueCanvasCapture(snap, shotTime);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); say('Foto tidak bisa dibaca, coba lagi.'); };
+  img.src = url;
 };
 
 $('retry').onclick = flush;
-$('folder').onchange = () => {
-  store.set('folder', $('folder').value);
-  store.set('folderName', $('folder').selectedOptions[0].text);
-};
+$('folder').onchange = () => { store.set('folder', $('folder').value); store.set('folderName', $('folder').selectedOptions[0].text); };
 $('connect').onclick = async () => {
   say('Menghubungkan…');
   try { await loadFolders(); say('✅ Terhubung ke Google Drive.'); flush(); }
@@ -549,8 +578,7 @@ $('create').onclick = async () => {
   $('create').disabled = true;
   try {
     const j = await api({ action:'create', name });
-    await loadFolders(j.id);
-    $('newName').value = '';
+    await loadFolders(j.id); $('newName').value = '';
     say(`✅ Folder "${j.name}" dipilih.`);
   } catch (e) { say('⚠️ ' + e.message); }
   $('create').disabled = false;
@@ -579,7 +607,7 @@ function showPinGate(msg = '') {
 async function bootMainApp() {
   if (appStarted) return;
   appStarted = true;
-  await loadLogo(store.get('logo'));
+  await loadCustomLogo(store.get('logo'));
   await startCamera();
   if (store.get('folder')) $('folder').add(new Option(store.get('folderName', 'Folder terakhir'), store.get('folder'), true, true));
   if ($('url').value) {
@@ -593,40 +621,25 @@ $('pinForm').onsubmit = async e => {
   e.preventDefault();
   const entered = $('pinGateInput').value.trim();
   if (!entered) return $('pinErr').textContent = 'PIN wajib diisi.';
-  $('pin').value = entered;
-  store.set('pin', entered);
-  $('pinSubmit').disabled = true;
-  $('pinErr').textContent = 'Memeriksa PIN…';
+  $('pin').value = entered; store.set('pin', entered);
+  $('pinSubmit').disabled = true; $('pinErr').textContent = 'Memeriksa PIN…';
   try {
-    if ($('url').value.trim()) {
-      await loadFolders();
-    }
+    if ($('url').value.trim()) await loadFolders();
     $('pinGate').hidden = true;
     await bootMainApp();
-    say('✅ PIN valid, terhubung ke Google Drive.');
-    flush();
-  } catch (err) {
-    $('pinErr').textContent = 'PIN salah atau gagal terhubung: ' + err.message;
-  } finally {
-    $('pinSubmit').disabled = false;
-  }
+    say('✅ PIN valid, terhubung ke Google Drive.'); flush();
+  } catch (err) { $('pinErr').textContent = 'PIN salah atau gagal terhubung: ' + err.message; }
+  finally { $('pinSubmit').disabled = false; }
 };
 
-$('lockPin').onclick = () => {
-  stopCamera();
-  appStarted = false;
-  showPinGate('PIN dikunci. Masukkan PIN untuk melanjutkan.');
-};
+$('lockPin').onclick = () => { stopCamera(); appStarted = false; showPinGate('PIN dikunci. Masukkan PIN untuk melanjutkan.'); };
 
 // ---------- Mulai ----------
 (async () => {
   applyIframePermissionsPolicy();
-  await loadLogo(store.get('logo'));
+  await loadCustomLogo(store.get('logo'));
   const savedPin = $('pin').value.trim();
-  if (!savedPin) {
-    showPinGate();
-    return;
-  }
+  if (!savedPin) { showPinGate(); return; }
   await bootMainApp();
 })();
 </script>
