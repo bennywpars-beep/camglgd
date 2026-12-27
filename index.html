@@ -120,7 +120,7 @@ const store = {
   get(k, d='') { try { return localStorage.getItem('kam_'+k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('kam_'+k, v); return true; } catch { return false; } }
 };
-let logo = null, busy = false, shotTime = new Date(), stream = null, facingMode = 'environment', rafId = null, liveReady = false, appStarted = false, lastPhoto = null;
+let logo = null, logoPromise = Promise.resolve(null), busy = false, shotTime = new Date(), stream = null, facingMode = 'environment', rafId = null, liveReady = false, appStarted = false, lastPhoto = null;
 const URL_BAWAAN = 'https://script.google.com/macros/s/AKfycbxVpEFYRo4IlwCZZvD0ewg0IhM5DEzq_5NHdx8N1NqrQf5hQGOKUTp7j4gi0PB8wNa0/exec';
 const DEFAULT_LOGO_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380">
   <rect x="0" y="0" width="920" height="380" rx="22" fill="#ffffff" fill-opacity="0.92"/>
@@ -156,13 +156,40 @@ function applyIframePermissionsPolicy() {
     ensurePolicy('microphone', '*');
     frameEl.setAttribute('allow', current.join('; '));
     frameEl.removeAttribute('sandbox');
-  } catch {
-    // Cross-origin iframe: frameElement tidak bisa diubah dari dalam; kebijakan harus diatur di tag <iframe> induk.
+  } catch {}
+}
+
+// ---------- Logo ----------
+function loadLogo(src) {
+  if (src === 'NONE') {
+    logo = null;
+    logoPromise = Promise.resolve(null);
+    return logoPromise;
   }
+  const targetSrc = src || DEFAULT_LOGO_SVG;
+  logoPromise = new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      logo = img;
+      resolve(img);
+    };
+    img.onerror = () => {
+      logo = null;
+      resolve(null);
+    };
+    img.src = targetSrc;
+  });
+  return logoPromise;
+}
+
+async function ensureLogoLoaded() {
+  if (store.get('logo') === 'NONE') return null;
+  if (logo && logo.complete && logo.naturalWidth > 0) return logo;
+  return logoPromise;
 }
 
 // ---------- Cap foto ----------
-function overlay(w, h, stampDate) {
+function overlay(targetCtx, w, h, stampDate, activeLogo = logo) {
   const unit = Math.min(w, h), pad = unit * .03, size = unit * .042;
   const now = stampDate;
   const lines = [
@@ -172,30 +199,33 @@ function overlay(w, h, stampDate) {
   const cap = $('caption').value.trim();
   if (cap) lines.unshift(cap);
 
-  ctx.font = `600 ${size}px system-ui, sans-serif`;
-  ctx.textBaseline = 'bottom';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = size * .18;
-  ctx.strokeStyle = 'rgba(0,0,0,.8)';
-  ctx.fillStyle = '#fff';
+  targetCtx.save();
+  targetCtx.font = `600 ${size}px system-ui, sans-serif`;
+  targetCtx.textBaseline = 'bottom';
+  targetCtx.lineJoin = 'round';
+  targetCtx.lineWidth = size * .18;
+  targetCtx.strokeStyle = 'rgba(0,0,0,.8)';
+  targetCtx.fillStyle = '#fff';
   const pos = $('logoPos').value;
   const textRight = pos === 'bl';
-  ctx.textAlign = textRight ? 'right' : 'left';
+  targetCtx.textAlign = textRight ? 'right' : 'left';
   const x = textRight ? w - pad : pad;
-  const maxW = w * (pos[0] === 'b' && logo ? .5 : .94);
+  const maxW = w * (pos[0] === 'b' && activeLogo ? .5 : .94);
   lines.slice().reverse().forEach((t, i) => {
     const y = h - pad - i * size * 1.35;
-    ctx.strokeText(t, x, y, maxW);
-    ctx.fillText(t, x, y, maxW);
+    targetCtx.strokeText(t, x, y, maxW);
+    targetCtx.fillText(t, x, y, maxW);
   });
 
-  if (logo) {
-    let lw = unit * $('logoSize').value / 100, lh = lw * logo.height / logo.width;
-    if (lh > unit * .3) { lh = unit * .3; lw = lh * logo.width / logo.height; }
+  if (activeLogo && activeLogo.naturalWidth > 0) {
+    const ratio = activeLogo.naturalHeight / activeLogo.naturalWidth;
+    let lw = unit * $('logoSize').value / 100, lh = lw * ratio;
+    if (lh > unit * .3) { lh = unit * .3; lw = lh / ratio; }
     const lx = pos[1] === 'l' ? pad : w - pad - lw;
     const ly = pos[0] === 't' ? pad : h - pad - lh;
-    ctx.drawImage(logo, lx, ly, lw, lh);
+    targetCtx.drawImage(activeLogo, lx, ly, lw, lh);
   }
+  targetCtx.restore();
 }
 
 // ---------- Kamera Real-Time ----------
@@ -208,7 +238,7 @@ function stopCamera() {
   liveReady = false;
 }
 
-function drawVideoFrame(targetCanvas, targetCtx, stampDate) {
+function drawVideoFrame(targetCanvas, targetCtx, stampDate, activeLogo = logo) {
   if (!video.videoWidth || !video.videoHeight) return false;
   const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
   const w = Math.round(video.videoWidth * scale);
@@ -224,13 +254,13 @@ function drawVideoFrame(targetCanvas, targetCtx, stampDate) {
   targetCtx.drawImage(video, 0, 0, w, h);
   targetCtx.restore();
 
-  overlay(w, h, stampDate);
+  overlay(targetCtx, w, h, stampDate, activeLogo);
   return true;
 }
 
 function renderLoop() {
   if (liveReady && document.visibilityState === 'visible') {
-    drawVideoFrame(canvas, ctx, new Date());
+    drawVideoFrame(canvas, ctx, new Date(), logo);
   }
   rafId = requestAnimationFrame(renderLoop);
 }
@@ -304,14 +334,6 @@ async function startCamera() {
   return false;
 }
 
-// ---------- Logo ----------
-function loadLogo(src) {
-  if (src === 'NONE') { logo = null; return; }
-  const targetSrc = src || DEFAULT_LOGO_SVG;
-  const img = new Image();
-  img.onload = () => logo = img;
-  img.src = targetSrc;
-}
 $('logoFile').onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
@@ -329,7 +351,7 @@ $('logoFile').onchange = e => {
   img.onerror = () => say('File logo tidak bisa dibaca.');
   img.src = url;
 };
-$('removeLogo').onclick = () => { logo = null; store.set('logo', 'NONE'); $('logoFile').value = ''; };
+$('removeLogo').onclick = () => { loadLogo('NONE'); store.set('logo', 'NONE'); $('logoFile').value = ''; };
 $('resetLogo').onclick = () => { store.set('logo', ''); $('logoFile').value = ''; loadLogo(''); say('Logo ECI aktif.'); };
 
 // ---------- Antrean foto ----------
@@ -472,14 +494,17 @@ $('shot').onclick = async () => {
     $('cam').click();
     return;
   }
+  const activeLogo = await ensureLogoLoaded();
   shotTime = new Date();
   const snap = document.createElement('canvas');
   const sctx = snap.getContext('2d');
-  if (!drawVideoFrame(snap, sctx, shotTime)) {
+  if (!drawVideoFrame(snap, sctx, shotTime, activeLogo)) {
     $('cam').click();
     return;
   }
-  ctx.drawImage(snap, 0, 0, canvas.width, canvas.height);
+  canvas.width = snap.width;
+  canvas.height = snap.height;
+  ctx.drawImage(snap, 0, 0);
   await queueCanvasCapture(snap, shotTime);
 };
 
@@ -487,6 +512,7 @@ $('cam').onchange = async () => {
   const file = $('cam').files[0];
   if (!file) return;
   say('Memproses foto…');
+  const activeLogo = await ensureLogoLoaded();
   const img = new Image(), url = URL.createObjectURL(file);
   try {
     img.src = url;
@@ -501,29 +527,7 @@ $('cam').onchange = async () => {
   URL.revokeObjectURL(url);
   $('cam').value = '';
 
-  const unit = Math.min(snap.width, snap.height), pad = unit * .03, size = unit * .042;
-  const lines = [
-    shotTime.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
-    shotTime.toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'short' })
-  ];
-  const cap = $('caption').value.trim();
-  if (cap) lines.unshift(cap);
-  sctx.font = `600 ${size}px system-ui, sans-serif`;
-  sctx.textBaseline = 'bottom'; sctx.lineJoin = 'round'; sctx.lineWidth = size * .18;
-  sctx.strokeStyle = 'rgba(0,0,0,.8)'; sctx.fillStyle = '#fff';
-  const pos = $('logoPos').value, textRight = pos === 'bl';
-  sctx.textAlign = textRight ? 'right' : 'left';
-  const x = textRight ? snap.width - pad : pad;
-  const maxW = snap.width * (pos[0] === 'b' && logo ? .5 : .94);
-  lines.slice().reverse().forEach((t, i) => {
-    const y = snap.height - pad - i * size * 1.35;
-    sctx.strokeText(t, x, y, maxW); sctx.fillText(t, x, y, maxW);
-  });
-  if (logo) {
-    let lw = unit * $('logoSize').value / 100, lh = lw * logo.height / logo.width;
-    if (lh > unit * .3) { lh = unit * .3; lw = lh * logo.width / logo.height; }
-    sctx.drawImage(logo, pos[1] === 'l' ? pad : snap.width - pad - lw, pos[0] === 't' ? pad : snap.height - pad - lh, lw, lh);
-  }
+  overlay(sctx, snap.width, snap.height, shotTime, activeLogo);
   canvas.width = snap.width; canvas.height = snap.height;
   ctx.drawImage(snap, 0, 0);
   await queueCanvasCapture(snap, shotTime);
@@ -575,7 +579,7 @@ function showPinGate(msg = '') {
 async function bootMainApp() {
   if (appStarted) return;
   appStarted = true;
-  loadLogo(store.get('logo'));
+  await loadLogo(store.get('logo'));
   await startCamera();
   if (store.get('folder')) $('folder').add(new Option(store.get('folderName', 'Folder terakhir'), store.get('folder'), true, true));
   if ($('url').value) {
@@ -617,7 +621,7 @@ $('lockPin').onclick = () => {
 // ---------- Mulai ----------
 (async () => {
   applyIframePermissionsPolicy();
-  loadLogo(store.get('logo'));
+  await loadLogo(store.get('logo'));
   const savedPin = $('pin').value.trim();
   if (!savedPin) {
     showPinGate();
