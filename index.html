@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kamera Timestamp</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:#111; color:#eee; }
+  main { max-width:640px; margin:0 auto; padding:12px 16px 32px; }
+  canvas { width:100%; display:block; background:#000; border-radius:12px; min-height:220px; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  button, input, select { font:inherit; border-radius:10px; border:1px solid #444; background:#222; color:#eee; padding:10px 12px; min-width:0; }
+  input, select { width:100%; }
+  input[type=range] { padding:0; }
+  button { cursor:pointer; white-space:nowrap; }
+  button:disabled { opacity:.5; }
+  #create, #switchCam, #saveLast { flex:none; }
+  #shot { flex:1; background:#e53935; border-color:#e53935; font-weight:700; font-size:1.15rem; }
+  details { margin-top:14px; border:1px solid #333; border-radius:12px; padding:10px 12px; }
+  summary { cursor:pointer; font-weight:600; }
+  label { display:block; margin-top:10px; font-size:.85rem; color:#bbb; }
+  label.check { display:flex; align-items:center; gap:8px; color:#eee; cursor:pointer; }
+  label.check input[type=checkbox] { width:auto; margin:0; }
+  #status { margin-top:10px; font-size:.9rem; min-height:1.3em; word-break:break-word; }
+  html, body { width:100%; min-height:100%; }
+  main { max-width:none; padding:0 0 16px; }
+  canvas { height:calc(100vh - 190px); min-height:240px; object-fit:contain; border-radius:0; }
+  main > .row, main > label, #status, details { margin-left:8px; margin-right:8px; }
+  #shot { padding:16px; }
+
+  #pinGate {
+    position:fixed; inset:0; z-index:50;
+    background:#111; display:flex; align-items:center; justify-content:center;
+    padding:20px;
+  }
+  #pinGate[hidden] { display:none; }
+  .pin-card {
+    width:100%; max-width:360px; background:#191919; border:1px solid #333;
+    border-radius:16px; padding:20px;
+  }
+  .pin-card h1 { margin:0 0 6px; font-size:1.25rem; }
+  .pin-card p { margin:0 0 14px; font-size:.88rem; color:#bbb; }
+  .pin-card input { font-size:1.1rem; text-align:center; letter-spacing:.2em; }
+  #pinSubmit { width:100%; margin-top:12px; padding:12px; background:#e53935; border-color:#e53935; font-weight:700; }
+  #pinErr { margin-top:10px; font-size:.85rem; color:#ff8a80; min-height:1.2em; }
+</style>
+</head>
+<body>
+<div id="pinGate" hidden>
+  <form class="pin-card" id="pinForm">
+    <h1>🔒 Masuk PIN</h1>
+    <p>Masukkan PIN yang sama dengan di Code.gs untuk menghubungkan ke Google Drive.</p>
+    <input id="pinGateInput" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" required>
+    <button id="pinSubmit" type="submit">Masuk &amp; Hubungkan</button>
+    <div id="pinErr"></div>
+  </form>
+</div>
+
+<main>
+  <canvas id="view" width="720" height="960"></canvas>
+  <video id="video" playsinline autoplay muted hidden></video>
+  <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+
+  <div class="row">
+    <button id="switchCam" type="button" title="Ganti kamera">🔄</button>
+    <button id="shot" type="button">📸 Ambil Foto</button>
+    <button id="saveLast" type="button" hidden title="Simpan foto terakhir ke HP">💾</button>
+    <button id="retry" type="button" hidden>Kirim ulang</button>
+  </div>
+  <div id="status">Memulai kamera…</div>
+
+  <label>Simpan ke folder
+    <select id="folder"><option value="">(folder utama)</option></select>
+  </label>
+  <div class="row">
+    <input id="newName" placeholder="Nama folder baru">
+    <button id="create" type="button">+ Buat</button>
+  </div>
+
+  <details id="settings">
+    <summary>⚙️ Pengaturan</summary>
+    <label class="check">
+      <input id="autoSave" type="checkbox">
+      <span>Unduh otomatis foto hasil cap ke penyimpanan HP setelah diantrekan</span>
+    </label>
+    <div class="row">
+      <button id="retryLiveCam" type="button">Coba Kamera Live</button>
+      <button id="openNativeCam" type="button">Kamera Bawaan HP</button>
+    </div>
+    <label>URL Web App Google Apps Script
+      <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec">
+    </label>
+    <label>PIN (sama dengan di Code.gs)<input id="pin" type="password"></label>
+    <div class="row">
+      <button id="connect" type="button">Hubungkan / muat folder</button>
+      <button id="lockPin" type="button">Kunci PIN</button>
+    </div>
+    <label>Logo (PNG transparan paling bagus)<input id="logoFile" type="file" accept="image/*"></label>
+    <div class="row">
+      <button id="removeLogo" type="button">Hapus logo</button>
+      <button id="resetLogo" type="button">Pakai logo ECI</button>
+    </div>
+    <label>Ukuran logo<input id="logoSize" type="range" min="8" max="45" value="20"></label>
+    <label>Posisi logo
+      <select id="logoPos">
+        <option value="tl">Kiri atas</option><option value="tr" selected>Kanan atas</option>
+        <option value="bl">Kiri bawah</option><option value="br">Kanan bawah</option>
+      </select>
+    </label>
+    <label>Teks tambahan (nama proyek / lokasi)<input id="caption" maxlength="60"></label>
+  </details>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('view'), ctx = canvas.getContext('2d');
+const video = $('video');
+const store = {
+  get(k, d='') { try { return localStorage.getItem('kam_'+k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('kam_'+k, v); return true; } catch { return false; } }
+};
+let logo = null, busy = false, shotTime = new Date(), stream = null, facingMode = 'environment', rafId = null, liveReady = false, appStarted = false, lastPhoto = null;
+const URL_BAWAAN = 'https://script.google.com/macros/s/AKfycbxVpEFYRo4IlwCZZvD0ewg0IhM5DEzq_5NHdx8N1NqrQf5hQGOKUTp7j4gi0PB8wNa0/exec';
+const DEFAULT_LOGO_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380">
+  <rect x="0" y="0" width="920" height="380" rx="22" fill="#ffffff" fill-opacity="0.92"/>
+  <path d="M56 266 C76 142, 142 66, 268 58 L784 58 L774 96 L652 96 L645 125 L612 125 L622 76 L278 76 C168 84, 114 152, 96 254 L678 254 L670 288 L52 288 Z" fill="#58d600"/>
+  <rect x="816" y="34" width="76" height="58" rx="6" transform="skewX(-18)" fill="#ef1000"/>
+  <path d="M238 140 C282 110, 344 102, 412 104 C402 126, 376 138, 336 140 L238 140 Z" fill="#ef1000"/>
+  <path d="M138 242 C164 176, 224 148, 326 148 L474 148 L462 184 L318 184 C272 184, 248 196, 244 212 L428 212 L416 242 Z" fill="#0d0d0d"/>
+  <path d="M462 242 C486 162, 558 112, 666 112 C718 112, 756 128, 774 154 L728 176 C714 158, 690 150, 658 150 C594 150, 550 186, 534 242 Z" fill="#0d0d0d"/>
+  <path d="M778 122 L856 122 L810 242 L732 242 Z" fill="#0d0d0d"/>
+  <text x="460" y="348" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-style="italic" font-weight="800" font-size="48" letter-spacing="4" fill="#0d0d0d">ERA CAKRAWALA INDONESIA</text>
+</svg>`)}`;
+const say = t => $('status').textContent = t;
+
+// ---------- Delegasi Izin Iframe (Permissions Policy) ----------
+function applyIframePermissionsPolicy() {
+  if (window.parent === window) return;
+  try {
+    const frameEl = window.frameElement;
+    if (!frameEl) return;
+    const current = (frameEl.getAttribute('allow') || '')
+      .split(';')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const ensurePolicy = (feat, originSpec) => {
+      const idx = current.findIndex(item => item.toLowerCase().startsWith(feat + ' '));
+      if (idx === -1) {
+        current.push(`${feat} ${originSpec}`);
+      } else if (!current[idx].includes('*') && !current[idx].includes('self')) {
+        current[idx] = `${current[idx]} ${originSpec}`;
+      }
+    };
+    ensurePolicy('camera', '*');
+    ensurePolicy('microphone', '*');
+    frameEl.setAttribute('allow', current.join('; '));
+    frameEl.removeAttribute('sandbox');
+  } catch {
+    // Cross-origin iframe: frameElement tidak bisa diubah dari dalam; kebijakan harus diatur di tag <iframe> induk.
+  }
+}
+
+// ---------- Cap foto ----------
+function overlay(w, h, stampDate) {
+  const unit = Math.min(w, h), pad = unit * .03, size = unit * .042;
+  const now = stampDate;
+  const lines = [
+    now.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
+    now.toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'short' })
+  ];
+  const cap = $('caption').value.trim();
+  if (cap) lines.unshift(cap);
+
+  ctx.font = `600 ${size}px system-ui, sans-serif`;
+  ctx.textBaseline = 'bottom';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = size * .18;
+  ctx.strokeStyle = 'rgba(0,0,0,.8)';
+  ctx.fillStyle = '#fff';
+  const pos = $('logoPos').value;
+  const textRight = pos === 'bl';
+  ctx.textAlign = textRight ? 'right' : 'left';
+  const x = textRight ? w - pad : pad;
+  const maxW = w * (pos[0] === 'b' && logo ? .5 : .94);
+  lines.slice().reverse().forEach((t, i) => {
+    const y = h - pad - i * size * 1.35;
+    ctx.strokeText(t, x, y, maxW);
+    ctx.fillText(t, x, y, maxW);
+  });
+
+  if (logo) {
+    let lw = unit * $('logoSize').value / 100, lh = lw * logo.height / logo.width;
+    if (lh > unit * .3) { lh = unit * .3; lw = lh * logo.width / logo.height; }
+    const lx = pos[1] === 'l' ? pad : w - pad - lw;
+    const ly = pos[0] === 't' ? pad : h - pad - lh;
+    ctx.drawImage(logo, lx, ly, lw, lh);
+  }
+}
+
+// ---------- Kamera Real-Time ----------
+function stopCamera() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  liveReady = false;
+}
+
+function drawVideoFrame(targetCanvas, targetCtx, stampDate) {
+  if (!video.videoWidth || !video.videoHeight) return false;
+  const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+  const w = Math.round(video.videoWidth * scale);
+  const h = Math.round(video.videoHeight * scale);
+  if (targetCanvas.width !== w) targetCanvas.width = w;
+  if (targetCanvas.height !== h) targetCanvas.height = h;
+
+  targetCtx.save();
+  if (facingMode === 'user') {
+    targetCtx.translate(w, 0);
+    targetCtx.scale(-1, 1);
+  }
+  targetCtx.drawImage(video, 0, 0, w, h);
+  targetCtx.restore();
+
+  overlay(w, h, stampDate);
+  return true;
+}
+
+function renderLoop() {
+  if (liveReady && document.visibilityState === 'visible') {
+    drawVideoFrame(canvas, ctx, new Date());
+  }
+  rafId = requestAnimationFrame(renderLoop);
+}
+
+async function pickDeviceIdByFacing(mode) {
+  if (!navigator.mediaDevices?.enumerateDevices) return '';
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const cams = devs.filter(d => d.kind === 'videoinput');
+    if (!cams.length) return '';
+    const wantBack = mode === 'environment';
+    const match = cams.find(d => {
+      const lbl = (d.label || '').toLowerCase();
+      return wantBack ? /back|rear|environment|belakang|0/i.test(lbl) : /front|user|depan|1/i.test(lbl);
+    });
+    return (match || cams[0]).deviceId || '';
+  } catch {
+    return '';
+  }
+}
+
+async function startCamera() {
+  applyIframePermissionsPolicy();
+  stopCamera();
+  if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+    $('switchCam').disabled = true;
+    say('Kamera live butuh HTTPS. Tekan Ambil Foto untuk kamera bawaan HP.');
+    return false;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('switchCam').disabled = true;
+    say('Browser tidak mendukung kamera live. Tekan Ambil Foto untuk kamera bawaan.');
+    return false;
+  }
+
+  const deviceId = await pickDeviceIdByFacing(facingMode);
+  const constraintsList = [
+    ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: false }] : []),
+    { video: { facingMode: { exact: facingMode } }, audio: false },
+    { video: { facingMode: { ideal: facingMode } }, audio: false },
+    { video: true, audio: false }
+  ];
+
+  let lastErr = null;
+  for (const constraints of constraintsList) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = stream;
+      await video.play();
+      liveReady = true;
+      $('switchCam').disabled = false;
+      say('Kamera real-time aktif. Tekan Ambil Foto.');
+      renderLoop();
+      return true;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
+  $('switchCam').disabled = true;
+  const errName = lastErr?.name || 'Error';
+  const inIframe = window.parent !== window;
+  const hint = errName === 'NotReadableError'
+    ? ' (kamera mungkin dipakai/dikunci aplikasi lain)'
+    : errName === 'NotAllowedError'
+      ? (inIframe
+          ? ' (izin kamera diblokir iframe; pastikan tag <iframe allow="camera; microphone">)'
+          : ' (izin kamera ditolak di browser/WebView)')
+      : '';
+  say(`Kamera live belum tersedia: ${errName}${hint}. Tekan Ambil Foto untuk kamera bawaan HP.`);
+  return false;
+}
+
+// ---------- Logo ----------
+function loadLogo(src) {
+  if (src === 'NONE') { logo = null; return; }
+  const targetSrc = src || DEFAULT_LOGO_SVG;
+  const img = new Image();
+  img.onload = () => logo = img;
+  img.src = targetSrc;
+}
+$('logoFile').onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const s = Math.min(1, 600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/png');
+    if (!store.set('logo', data)) say('Logo terlalu besar untuk diingat, pilih lagi setelah muat ulang.');
+    loadLogo(data);
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => say('File logo tidak bisa dibaca.');
+  img.src = url;
+};
+$('removeLogo').onclick = () => { logo = null; store.set('logo', 'NONE'); $('logoFile').value = ''; };
+$('resetLogo').onclick = () => { store.set('logo', ''); $('logoFile').value = ''; loadLogo(''); say('Logo ECI aktif.'); };
+
+// ---------- Antrean foto ----------
+const memory = new Map();
+const dbReady = new Promise(res => {
+  try {
+    const r = indexedDB.open('kamera', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'name' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+  } catch { res(null); }
+});
+async function db(mode, fn) {
+  const d = await dbReady;
+  if (!d) return null;
+  return new Promise((res, rej) => {
+    const t = d.transaction('q', mode), r = fn(t.objectStore('q'));
+    t.oncomplete = () => res(r.result);
+    t.onerror = t.onabort = () => rej(t.error);
+  });
+}
+async function pending() {
+  const saved = await db('readonly', s => s.getAll()) || [];
+  saved.forEach(p => memory.set(p.name, p));
+  return [...memory.values()];
+}
+
+// ---------- Google Drive ----------
+async function api(body) {
+  const url = $('url').value.trim();
+  if (!url) throw new Error('URL Web App belum diisi (buka Pengaturan)');
+  const r = await fetch(url, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ...body, pin: $('pin').value }) });
+  const j = await r.json().catch(() => { throw new Error('Balasan tidak dikenal, cek URL dan pengaturan deploy'); });
+  if (!j.ok) throw new Error(j.error);
+  return j;
+}
+async function loadFolders(selected = store.get('folder')) {
+  const j = await api({ action:'list' });
+  const sel = $('folder');
+  sel.replaceChildren(new Option(`(${j.root})`, ''), ...j.folders.map(f => new Option(f.name, f.id)));
+  sel.value = j.folders.some(f => f.id === selected) ? selected : '';
+  store.set('folder', sel.value);
+  store.set('folderName', sel.selectedOptions[0].text);
+}
+async function flush() {
+  if (busy) return;
+  busy = true;
+  try {
+    let list;
+    while ((list = await pending()).length) {
+      const p = list[0];
+      say(`Mengunggah ${p.name}… (${list.length} antre)`);
+      const j = await api({ action:'upload', name:p.name, folderId:p.folderId, data:p.data });
+      memory.delete(p.name);
+      await db('readwrite', s => s.delete(p.name));
+      say(`✅ Tersimpan di Drive: ${j.folder}/${p.name}`);
+    }
+  } catch (e) {
+    say('⚠️ Belum terkirim: ' + e.message + '. Foto masih di antrean.');
+  } finally {
+    busy = false;
+    $('retry').hidden = memory.size === 0;
+  }
+}
+
+function base64ToBlob(base64Data, mime = 'image/jpeg') {
+  const bin = atob(base64Data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function savePhotoToDevice(photo, forceShare = false) {
+  if (!photo) return false;
+  const blob = base64ToBlob(photo.data, 'image/jpeg');
+  const file = new File([blob], photo.name, { type: 'image/jpeg' });
+
+  if (forceShare && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: photo.name });
+      say('💾 Foto dibagikan/disimpan ke perangkat: ' + photo.name);
+      return true;
+    } catch (e) {
+      if (e?.name === 'AbortError') return false;
+    }
+  }
+
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = photo.name;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2500);
+    return true;
+  } catch {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: photo.name });
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+}
+
+async function queueCanvasCapture(sourceCanvas, stampDate) {
+  const d = stampDate, p = (n, l=2) => String(n).padStart(l, '0');
+  const name = `foto_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_${p(Date.now()%1000,3)}.jpg`;
+  const data = sourceCanvas.toDataURL('image/jpeg', .9).split(',')[1];
+  const photo = { name, folderId: $('folder').value, data };
+  lastPhoto = photo;
+  $('saveLast').hidden = false;
+  memory.set(name, photo);
+  try { await db('readwrite', s => s.put(photo)); }
+  catch { say('Jangan tutup halaman sebelum foto terkirim.'); }
+
+  if ($('autoSave').checked) {
+    const ok = await savePhotoToDevice(photo, false);
+    if (!ok) say('⚠️ Unduh otomatis diblokir browser. Tekan tombol 💾 untuk simpan ke HP.');
+  }
+  flush();
+}
+
+// ---------- Tombol ----------
+$('switchCam').onclick = async () => {
+  facingMode = facingMode === 'environment' ? 'user' : 'environment';
+  await startCamera();
+};
+$('retryLiveCam').onclick = () => startCamera();
+$('openNativeCam').onclick = () => $('cam').click();
+$('saveLast').onclick = () => savePhotoToDevice(lastPhoto, true);
+
+$('shot').onclick = async () => {
+  if (!liveReady) {
+    $('cam').click();
+    return;
+  }
+  shotTime = new Date();
+  const snap = document.createElement('canvas');
+  const sctx = snap.getContext('2d');
+  if (!drawVideoFrame(snap, sctx, shotTime)) {
+    $('cam').click();
+    return;
+  }
+  ctx.drawImage(snap, 0, 0, canvas.width, canvas.height);
+  await queueCanvasCapture(snap, shotTime);
+};
+
+$('cam').onchange = async () => {
+  const file = $('cam').files[0];
+  if (!file) return;
+  say('Memproses foto…');
+  const img = new Image(), url = URL.createObjectURL(file);
+  try {
+    img.src = url;
+    await img.decode();
+  } catch { return say('Foto tidak bisa dibaca, coba lagi.'); }
+  const s = Math.min(1, 1920 / Math.max(img.width, img.height));
+  const snap = document.createElement('canvas');
+  snap.width = Math.round(img.width * s); snap.height = Math.round(img.height * s);
+  shotTime = new Date(file.lastModified || Date.now());
+  const sctx = snap.getContext('2d');
+  sctx.drawImage(img, 0, 0, snap.width, snap.height);
+  URL.revokeObjectURL(url);
+  $('cam').value = '';
+
+  const unit = Math.min(snap.width, snap.height), pad = unit * .03, size = unit * .042;
+  const lines = [
+    shotTime.toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
+    shotTime.toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'short' })
+  ];
+  const cap = $('caption').value.trim();
+  if (cap) lines.unshift(cap);
+  sctx.font = `600 ${size}px system-ui, sans-serif`;
+  sctx.textBaseline = 'bottom'; sctx.lineJoin = 'round'; sctx.lineWidth = size * .18;
+  sctx.strokeStyle = 'rgba(0,0,0,.8)'; sctx.fillStyle = '#fff';
+  const pos = $('logoPos').value, textRight = pos === 'bl';
+  sctx.textAlign = textRight ? 'right' : 'left';
+  const x = textRight ? snap.width - pad : pad;
+  const maxW = snap.width * (pos[0] === 'b' && logo ? .5 : .94);
+  lines.slice().reverse().forEach((t, i) => {
+    const y = snap.height - pad - i * size * 1.35;
+    sctx.strokeText(t, x, y, maxW); sctx.fillText(t, x, y, maxW);
+  });
+  if (logo) {
+    let lw = unit * $('logoSize').value / 100, lh = lw * logo.height / logo.width;
+    if (lh > unit * .3) { lh = unit * .3; lw = lh * logo.width / logo.height; }
+    sctx.drawImage(logo, pos[1] === 'l' ? pad : snap.width - pad - lw, pos[0] === 't' ? pad : snap.height - pad - lh, lw, lh);
+  }
+  canvas.width = snap.width; canvas.height = snap.height;
+  ctx.drawImage(snap, 0, 0);
+  await queueCanvasCapture(snap, shotTime);
+};
+
+$('retry').onclick = flush;
+$('folder').onchange = () => {
+  store.set('folder', $('folder').value);
+  store.set('folderName', $('folder').selectedOptions[0].text);
+};
+$('connect').onclick = async () => {
+  say('Menghubungkan…');
+  try { await loadFolders(); say('✅ Terhubung ke Google Drive.'); flush(); }
+  catch (e) { say('⚠️ ' + e.message); }
+};
+$('create').onclick = async () => {
+  const name = $('newName').value.trim();
+  if (!name) return say('Isi nama folder dulu.');
+  $('create').disabled = true;
+  try {
+    const j = await api({ action:'create', name });
+    await loadFolders(j.id);
+    $('newName').value = '';
+    say(`✅ Folder "${j.name}" dipilih.`);
+  } catch (e) { say('⚠️ ' + e.message); }
+  $('create').disabled = false;
+};
+['url','pin','caption','logoSize','logoPos'].forEach(k => {
+  $(k).value = store.get(k, k === 'url' ? URL_BAWAAN : $(k).value);
+  $(k).addEventListener('input', () => store.set(k, $(k).value));
+});
+$('autoSave').checked = store.get('autoSave', '1') === '1';
+$('autoSave').addEventListener('change', () => store.set('autoSave', $('autoSave').checked ? '1' : '0'));
+window.addEventListener('online', flush);
+document.addEventListener('visibilitychange', () => {
+  if (!appStarted) return;
+  if (document.visibilityState === 'hidden') stopCamera();
+  else startCamera();
+});
+
+// ---------- Gerbang PIN Awal ----------
+function showPinGate(msg = '') {
+  $('pinErr').textContent = msg;
+  $('pinGateInput').value = $('pin').value || '';
+  $('pinGate').hidden = false;
+  setTimeout(() => $('pinGateInput').focus(), 50);
+}
+
+async function bootMainApp() {
+  if (appStarted) return;
+  appStarted = true;
+  loadLogo(store.get('logo'));
+  await startCamera();
+  if (store.get('folder')) $('folder').add(new Option(store.get('folderName', 'Folder terakhir'), store.get('folder'), true, true));
+  if ($('url').value) {
+    try { await loadFolders(); } catch (e) { say('⚠️ ' + e.message); }
+    flush();
+  } else $('settings').open = true;
+  if ((await pending()).length) $('retry').hidden = false;
+}
+
+$('pinForm').onsubmit = async e => {
+  e.preventDefault();
+  const entered = $('pinGateInput').value.trim();
+  if (!entered) return $('pinErr').textContent = 'PIN wajib diisi.';
+  $('pin').value = entered;
+  store.set('pin', entered);
+  $('pinSubmit').disabled = true;
+  $('pinErr').textContent = 'Memeriksa PIN…';
+  try {
+    if ($('url').value.trim()) {
+      await loadFolders();
+    }
+    $('pinGate').hidden = true;
+    await bootMainApp();
+    say('✅ PIN valid, terhubung ke Google Drive.');
+    flush();
+  } catch (err) {
+    $('pinErr').textContent = 'PIN salah atau gagal terhubung: ' + err.message;
+  } finally {
+    $('pinSubmit').disabled = false;
+  }
+};
+
+$('lockPin').onclick = () => {
+  stopCamera();
+  appStarted = false;
+  showPinGate('PIN dikunci. Masukkan PIN untuk melanjutkan.');
+};
+
+// ---------- Mulai ----------
+(async () => {
+  applyIframePermissionsPolicy();
+  loadLogo(store.get('logo'));
+  const savedPin = $('pin').value.trim();
+  if (!savedPin) {
+    showPinGate();
+    return;
+  }
+  await bootMainApp();
+})();
+</script>
+</body>
+</html>
