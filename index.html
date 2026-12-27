@@ -25,9 +25,16 @@
   #status { margin-top:10px; font-size:.9rem; min-height:1.3em; word-break:break-word; }
   html, body { width:100%; min-height:100%; }
   main { max-width:none; padding:0 0 16px; }
-  canvas { height:calc(100vh - 190px); min-height:240px; object-fit:contain; border-radius:0; }
+  canvas { height:calc(100vh - 240px); min-height:240px; object-fit:contain; border-radius:0; }
   main > .row, main > label, #status, details { margin-left:8px; margin-right:8px; }
   #shot { padding:16px; }
+
+  #stageWrap { position:relative; }
+  #view { touch-action:manipulation; }
+  #focusRing { position:absolute; width:64px; height:64px; margin:-32px 0 0 -32px; border:2px solid #ffd54f; border-radius:50%; pointer-events:none; }
+  #focusRing[hidden] { display:none; }
+  #zoomRow { align-items:center; }
+  #zoomText { flex:none; min-width:3.2em; text-align:right; }
 
   #pinGate {
     position:fixed; inset:0; z-index:50;
@@ -58,9 +65,15 @@
 </div>
 
 <main>
-  <canvas id="view" width="720" height="960"></canvas>
+  <div id="stageWrap"><canvas id="view" width="720" height="960"></canvas><div id="focusRing" hidden></div></div>
   <video id="video" playsinline autoplay muted hidden></video>
   <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+
+  <div class="row" id="zoomRow">
+    <span>🔍</span>
+    <input id="zoom" type="range" min="1" max="5" step="0.1" value="1" aria-label="Zoom">
+    <span id="zoomText">1.0×</span>
+  </div>
 
   <div class="row">
     <button id="switchCam" type="button" title="Ganti kamera">🔄</button>
@@ -115,6 +128,9 @@
         <option value="bl">Kiri bawah</option><option value="br">Kanan bawah</option>
       </select>
     </label>
+    <label>Ukuran huruf: <span id="fontText">100%</span><input id="fontSize" type="range" min="60" max="180" step="5" value="100"></label>
+    <label class="check"><input id="gpsOn" type="checkbox" checked><span>Tampilkan alamat &amp; koordinat GPS</span></label>
+    <div id="gpsInfo" style="margin-top:6px;font-size:.8rem;color:#bbb"></div>
     <label>Teks tambahan (nama proyek / lokasi)<input id="caption" maxlength="60"></label>
   </details>
 </main>
@@ -185,7 +201,7 @@ function overlay(targetCtx, w, h, stampDate) {
   const isLandscape = w > h;
   const shortSide = Math.min(w, h);
   const pad = Math.max(12, shortSide * (isLandscape ? 0.028 : 0.032));
-  const size = Math.max(16, shortSide * (isLandscape ? 0.044 : 0.038));
+  const size = Math.max(16, shortSide * (isLandscape ? 0.044 : 0.038)) * Number($('fontSize').value || 100) / 100;
 
   const now = stampDate;
   const lines = [
@@ -214,7 +230,6 @@ function overlay(targetCtx, w, h, stampDate) {
   const textBottom = pos[0] === 'b' && hasLogo;
   const textRight = pos === 'bl' && hasLogo;
   const lineGap = size * 1.32;
-  const textBlockH = lines.length * lineGap;
   const baseY = textBottom ? (h - pad - lh - pad * 0.5) : (h - pad);
   const textX = textRight ? (w - pad) : pad;
   const maxTextW = (pos[0] === 'b' && hasLogo)
@@ -229,6 +244,13 @@ function overlay(targetCtx, w, h, stampDate) {
   targetCtx.strokeStyle = 'rgba(0,0,0,0.85)';
   targetCtx.fillStyle = '#ffffff';
   targetCtx.textAlign = textRight ? 'right' : 'left';
+
+  // Alamat panjang dipecah menjadi beberapa baris
+  if ($('gpsOn').checked && gps) {
+    if (gps.address) lines.push(...wrapText(targetCtx, gps.address, Math.min(maxTextW, w * (isLandscape ? 0.6 : 0.92))));
+    lines.push(`${gps.lat.toFixed(6)}, ${gps.lon.toFixed(6)} (±${Math.round(gps.acc)} m)`);
+    if (gps.address) lines.push('Alamat © OpenStreetMap');
+  }
 
   lines.slice().reverse().forEach((t, i) => {
     const y = baseY - i * lineGap;
@@ -282,7 +304,8 @@ function drawVideoFrame(targetCanvas, targetCtx, stampDate) {
   targetCtx.translate(w / 2, h / 2);
   targetCtx.rotate(rot * Math.PI / 180);
   if (facingMode === 'user') targetCtx.scale(-1, 1);
-  targetCtx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+  const cw = video.videoWidth / digitalZoom, ch = video.videoHeight / digitalZoom;
+  targetCtx.drawImage(video, (video.videoWidth - cw) / 2, (video.videoHeight - ch) / 2, cw, ch, -vw / 2, -vh / 2, vw, vh);
   targetCtx.restore();
 
   overlay(targetCtx, w, h, stampDate);
@@ -355,6 +378,7 @@ async function startCamera() {
       video.srcObject = stream;
       await video.play();
       liveReady = true;
+      setupZoom();
       $('switchCam').disabled = false;
       say('Kamera real-time aktif. Tekan Ambil Foto.');
       renderLoop();
@@ -369,6 +393,106 @@ async function startCamera() {
   say(`Kamera live belum tersedia: ${errName}${hint}. Tekan Ambil Foto untuk kamera bawaan HP.`);
   return false;
 }
+
+// ---------- Zoom ----------
+let digitalZoom = 1, hwZoom = false;
+const track = () => stream?.getVideoTracks()[0];
+function setupZoom() {
+  const caps = track()?.getCapabilities?.() || {};
+  hwZoom = !!(caps.zoom && caps.zoom.max > caps.zoom.min);
+  const z = $('zoom');
+  z.min = 1; z.max = hwZoom ? Math.min(10, caps.zoom.max / caps.zoom.min) : 5;
+  z.value = 1;
+  applyZoom();
+}
+async function applyZoom() {
+  const v = Number($('zoom').value);
+  $('zoomText').textContent = v.toFixed(1) + '×';
+  if (hwZoom) {
+    const base = track().getCapabilities().zoom.min;
+    try { await track().applyConstraints({ advanced: [{ zoom: base * v }] }); digitalZoom = 1; return; }
+    catch { hwZoom = false; }
+  }
+  digitalZoom = v;
+}
+$('zoom').oninput = applyZoom;
+
+// ---------- Fokus saat layar disentuh ----------
+let ringTimer;
+canvas.addEventListener('click', async e => {
+  const t = track();
+  if (!liveReady || !t) return;
+  const r = canvas.getBoundingClientRect();
+  const k = Math.min(r.width / canvas.width, r.height / canvas.height);
+  let u = (e.clientX - r.left - (r.width - canvas.width * k) / 2) / (canvas.width * k);
+  let v = (e.clientY - r.top - (r.height - canvas.height * k) / 2) / (canvas.height * k);
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  if (facingMode === 'user') u = 1 - u;
+  u = .5 + (u - .5) / digitalZoom; v = .5 + (v - .5) / digitalZoom;
+
+  const ring = $('focusRing');
+  ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px';
+  ring.hidden = false;
+  clearTimeout(ringTimer); ringTimer = setTimeout(() => ring.hidden = true, 900);
+
+  const caps = t.getCapabilities?.() || {};
+  const modes = caps.focusMode || [];
+  const mode = modes.includes('single-shot') ? 'single-shot' : modes.includes('continuous') ? 'continuous' : '';
+  if (!mode) return say('Fokus manual tidak didukung browser/kamera ini. Autofokus otomatis tetap berjalan.');
+  try {
+    await t.applyConstraints({ advanced: [{ focusMode: mode, pointsOfInterest: [{ x: u, y: v }] }] });
+    say('Memfokuskan…');
+    if (mode === 'single-shot' && modes.includes('continuous')) {
+      setTimeout(() => t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 3000);
+    }
+  } catch { say('Kamera menolak pengaturan fokus.'); }
+});
+
+// ---------- GPS & alamat ----------
+let gps = null, watchId = null, geoBusy = false, geoLast = 0;
+const gpsSay = t => $('gpsInfo').textContent = t;
+const meters = (a, b) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos(a.lat * Math.PI / 180)) * 111320;
+function wrapText(c, text, max) {
+  const out = [''];
+  text.split(' ').forEach(word => {
+    const i = out.length - 1, next = out[i] ? out[i] + ' ' + word : word;
+    if (out[i] && c.measureText(next).width > max) out.push(word); else out[i] = next;
+  });
+  return out;
+}
+async function lookupAddress(pos) {
+  // Batasi permintaan: layanan OpenStreetMap gratis punya aturan pemakaian
+  if (geoBusy || Date.now() - geoLast < 15000) return;
+  geoBusy = true; geoLast = Date.now();
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=id&lat=${pos.lat}&lon=${pos.lon}`);
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    if (gps && j.display_name && meters(gps, pos) < 100) {
+      gps.address = j.display_name; gps.at = pos; gpsSay('📍 ' + j.display_name);
+    }
+  } catch { gpsSay('Alamat belum bisa diambil, hanya koordinat yang dicap.'); }
+  finally { geoBusy = false; }
+}
+function startGps() {
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  gps = null;
+  if (!$('gpsOn').checked) return gpsSay('');
+  if (!navigator.geolocation) return gpsSay('Browser tidak mendukung GPS.');
+  gpsSay('Mencari lokasi…');
+  watchId = navigator.geolocation.watchPosition(p => {
+    const pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+    const keep = gps?.at && meters(gps.at, pos) < 50;
+    gps = { ...pos, address: keep ? gps.address : '', at: keep ? gps.at : null };
+    if (!keep) lookupAddress(pos);
+  }, err => {
+    gps = null;
+    const msg = err.code === 1 ? 'Lokasi ditolak atau diblokir (cek izin lokasi).' : 'Lokasi belum didapat, aktifkan GPS.';
+    gpsSay(msg); say('⚠️ ' + msg);
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+// Coba lagi bila alamat belum didapat walau HP tidak bergerak
+setInterval(() => { if (gps && !gps.address) lookupAddress({ lat: gps.lat, lon: gps.lon }); }, 16000);
 
 // ---------- Antrean foto ----------
 const memory = new Map();
@@ -536,10 +660,14 @@ $('create').onclick = async () => {
   } catch (e) { say('⚠️ ' + e.message); }
   $('create').disabled = false;
 };
-['url','pin','caption','logoSize','logoPos','orient'].forEach(k => {
+['url','pin','caption','logoSize','logoPos','orient','fontSize'].forEach(k => {
   $(k).value = store.get(k, k === 'url' ? URL_BAWAAN : $(k).value);
   $(k).addEventListener('input', () => store.set(k, $(k).value));
 });
+const showFont = () => $('fontText').textContent = $('fontSize').value + '%';
+$('fontSize').addEventListener('input', showFont); showFont();
+$('gpsOn').checked = store.get('gpsOn', '1') === '1';
+$('gpsOn').addEventListener('change', () => { store.set('gpsOn', $('gpsOn').checked ? '1' : '0'); startGps(); });
 $('autoSave').checked = store.get('autoSave', '1') === '1';
 $('autoSave').addEventListener('change', () => store.set('autoSave', $('autoSave').checked ? '1' : '0'));
 window.addEventListener('online', flush);
@@ -560,6 +688,7 @@ function showPinGate(msg = '') {
 async function bootMainApp() {
   if (appStarted) return;
   appStarted = true;
+  startGps();
   await loadCustomLogo(store.get('logo'));
   await startCamera();
   if (store.get('folder')) $('folder').add(new Option(store.get('folderName', 'Folder terakhir'), store.get('folder'), true, true));
